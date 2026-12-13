@@ -119,7 +119,7 @@ function header() {
 }
 
 function homeView() {
-  const tabs = [['nights', 'Game nights'], ['board', 'Leaderboard'], ['awards', 'Superlatives'], ['bounties', 'Bounties'], ['shop', 'Shop'], ['history', 'Match nights']];
+  const tabs = [['nights', 'Game nights'], ['board', 'Leaderboard'], ['awards', 'Leaderboard Stats'], ['bounties', 'Bounties'], ['shop', 'Shop'], ['history', 'Match nights']];
   const body = { nights: calendarTab, board: boardTab, awards: awardsTab, bounties: bountyTab, shop: shopTab, history: historyTab }[S.tab] || calendarTab;
   return `<main>
     <section><p class="eyebrow">INVITE-ONLY CALL OF DUTY CUSTOM GAMES</p><h1>Custom Games Tracker</h1>
@@ -181,8 +181,8 @@ function boardTab() {
 }
 
 function awardsTab() {
-  return `<section class="sec"><div class="sechead"><h2>Superlatives</h2><span class="mute small">Handed out at the end of every match night</span></div>
-    <div class="empty"><b>Awards coming soon</b>The superlatives list is still being written. Once it's in, winners show up here after each match night.</div></section>`;
+  return `<section class="sec"><div class="sechead"><h2>Leaderboard Stats</h2><span class="mute small">Handed out at the end of every match night</span></div>
+    <div class="empty"><b>Leaderboard Stats coming soon</b>The Leaderboard Stats list is still being written. Once it's in, winners show up here after each match night.</div></section>`;
 }
 
 function bountyTab() {
