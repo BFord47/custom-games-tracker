@@ -365,12 +365,8 @@ function view() {
       <label class="f">Read every (seconds)<select id="cap_every">${[2, 3, 4, 5, 6].map(s => `<option ${s === C.every ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
       <div class="btns"><button class="btn light" data-act="cap-save">Save box & settings</button><button class="btn ghost" data-act="cap-test">Test read</button></div>
     </div>
-    <p class="note">The strip below is what the reader sees: kill-feed names in black, everything else white. Check it while a kill is showing.</p>
-    <canvas id="cap_proc" style="width:100%;background:#fff;border-radius:6px"></canvas>
-    <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">
-      <div class="stack" style="gap:6px"><span class="label">Text it read</span><pre id="cap_text" class="mono small" style="margin:0;white-space:pre-wrap;color:var(--soft)">${esc(C.lastText || '—')}</pre></div>
-      <div class="stack" style="gap:6px"><span class="label">Kills it found</span><ul id="cap_parsed" style="margin:0;padding-left:18px"></ul></div>
-    </div>
+    <div class="stack" style="gap:6px"><span class="label">Kills it found</span><ul id="cap_parsed" style="margin:0;padding-left:18px"></ul></div>
+    <details><summary class="mute small" style="cursor:pointer">Show what the reader sees (only needed for troubleshooting)</summary><canvas id="cap_proc" style="width:100%;max-height:220px;object-fit:contain;background:#fff;border-radius:6px;margin-top:8px"></canvas><pre id="cap_text" class="mono small" style="white-space:pre-wrap;color:var(--soft)">${esc(C.lastText || '—')}</pre></details>
   </section>
   <section class="card stack">
     <h3>3. Run it</h3>
