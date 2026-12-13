@@ -436,6 +436,64 @@ function after() {
   if (fi && !fi.dataset.bound) { fi.dataset.bound = 1; fi.addEventListener('change', async () => { if (!fi.files[0]) return; try { await loadFile(fi.files[0]); setStatus('Screenshot loaded. Drag a box around the kill feed, then click Test read.'); G().render(); } catch (e) { G().toast(e.message, true); } }); }
 }
 
+// ---------- Kill feed icons tab ----------
+const I = { data: null, loading: false };
+function sigImg(sig) {
+  const b = atob(sig), cv = document.createElement('canvas'); cv.width = SIG_W; cv.height = SIG_H;
+  const x = cv.getContext('2d'), im = x.createImageData(SIG_W, SIG_H);
+  for (let i = 0; i < b.length && i < SIG_W * SIG_H; i++) { const v = b.charCodeAt(i); im.data[i * 4] = im.data[i * 4 + 1] = im.data[i * 4 + 2] = v; im.data[i * 4 + 3] = 255; }
+  x.putImageData(im, 0, 0); return cv.toDataURL('image/png');
+}
+async function loadIcons() {
+  if (I.loading) return; I.loading = true;
+  try { I.data = (await G().rpc('admin_kills', { ...G().auth(), p_night: 0 })).templates; }
+  catch (e) { G().toast(e.message, true); I.data = []; }
+  finally { I.loading = false; }
+  G().render();
+}
+const TYPES = [['gun', 'Any gun'], ['equipment', 'Equipment'], ['launcher', 'Launcher'], ['melee', 'Melee']];
+function iconsView() {
+  const S = G().S;
+  const head = '<div><p class="eyebrow">KILL FEED ICONS</p><h1>Kill feed icons</h1></div>';
+  if (!I.data) { loadIcons(); return head + '<div class="boot">Loading…</div>'; }
+  const ws = (S.admin.weapons || []).filter(w => w.active && w.category !== 'any');
+  const tname = c => (TYPES.find(t => t[0] === c) || [0, c])[1];
+  const by = {}; for (const t of I.data) (by[t.weapon] ||= []).push(t);
+  const move = t => `<select data-cap-move="${t.id}" aria-label="Move this icon to another weapon" style="width:auto;min-height:32px;font-size:13px;padding:0 6px">${ws.map(w => `<option value="${w.id}" ${w.id === t.weapon ? 'selected' : ''}>${esc(w.name)}</option>`).join('')}</select>`;
+  return `${head}
+  <p class="note" style="max-width:760px">Everything the kill feed can show. When you review a kill on the capture page and pick one of these, the site remembers that icon and recognizes it by itself next time. If something you use isn't here, add it below so you can pick it.</p>
+  <form class="card" data-form="cap-addweapon" style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
+    <label class="f" style="flex:2 1 220px">Weapon or equipment name<input id="ci_name" placeholder="e.g. Stun grenade" autocomplete="off"></label>
+    <label class="f" style="flex:1 1 150px">Type<select id="ci_type">${TYPES.map(([v, l]) => `<option value="${v}" ${v === 'equipment' ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <label class="f" style="flex:1 1 120px">Bounty payout<input id="ci_pay" inputmode="numeric" value="15"></label>
+    <button class="btn pri">Add</button>
+    <p class="note" style="flex-basis:100%">Every gun can share "Any gun", since guns count the same. Give equipment, launchers and melee their own entry. Anything you add also becomes a bounty option at the payout you set.</p>
+  </form>
+  <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(280px,1fr))">
+  ${ws.map(w => { const ts = by[w.id] || []; return `<div class="card stack" style="gap:10px;padding:16px">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><h3 style="font-size:18px">${esc(w.name)}</h3><span class="mute small">${tname(w.category)}</span></div>
+    <span class="mute small">${ts.length ? ts.length + ' learned icon' + (ts.length === 1 ? '' : 's') : 'No icons learned yet'}</span>
+    ${ts.length ? `<div class="stack" style="gap:8px">${ts.map(t => `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><img src="${sigImg(t.sig)}" alt="Learned icon" style="width:80px;height:28px;image-rendering:pixelated;background:#000;border-radius:4px">${move(t)}<button class="btn danger" style="min-height:32px;padding:0 10px" data-act="cap-forget1" data-v="${t.id}" aria-label="Forget this icon">Forget</button></div>`).join('')}</div>` : ''}
+    <div style="margin-top:auto"><button class="linkbtn small" style="padding:0" data-act="delweapon" data-v="${w.id}">Remove ${esc(w.name)} from the list</button></div>
+  </div>`; }).join('')}
+  </div>`;
+}
+document.addEventListener('change', async e => {
+  const sel = e.target.closest('[data-cap-move]'); if (!sel) return;
+  try { await G().rpc('admin_capture_misc', { ...G().auth(), p: { retag_template: { id: +sel.dataset.capMove, weapon: +sel.value } } }); G().toast('Icon moved'); await loadIcons(); }
+  catch (err) { G().toast(err.message, true); }
+});
+document.addEventListener('submit', async e => {
+  const f = e.target.closest('[data-form="cap-addweapon"]'); if (!f) return;
+  e.preventDefault();
+  const name = $('ci_name').value.trim();
+  if (!name) { G().toast('Enter a name.', true); return; }
+  try {
+    await G().rpc('admin_save_weapon', { ...G().auth(), p: { name, category: $('ci_type').value, payout: Math.max(0, parseInt($('ci_pay').value, 10) || 0) } });
+    await G().load(); G().toast(name + ' added'); G().render();
+  } catch (err) { G().toast(err.message, true); }
+});
+
 // ---------- bounty hints (shown on the Bounty claims page) ----------
 function bountyHints() {
   const S = G().S;
@@ -475,15 +533,16 @@ document.addEventListener('click', async e => {
     else if (a === 'cap-ok') {
       const id = +v, gv = p => { const x = document.getElementById(p + id)?.value; return x ? +x : null; };
       await g.rpc('admin_review_kill', { ...g.auth(), p_kill: id, p: { status: 'confirmed', killer: gv('rk_k_'), victim: gv('rk_v_'), weapon: gv('rk_w_'), learn: !!document.getElementById('rk_l_' + id)?.checked } });
-      await g.load(); C.newReview = 0; await refreshData(); g.toast('Kill counted');
+      await g.load(); C.newReview = 0; I.data = null; await refreshData(); g.toast('Kill counted');
     }
     else if (a === 'cap-no') { await g.rpc('admin_review_kill', { ...g.auth(), p_kill: +v, p: { status: 'rejected' } }); await g.load(); await refreshData(); g.toast('Removed'); }
-    else if (a === 'cap-forget') { if (confirm('Forget every weapon icon the site has learned? It will ask you about each icon again.')) { await g.rpc('admin_capture_misc', { ...g.auth(), p: { forget_all: true } }); await refreshData(); } }
+    else if (a === 'cap-forget') { if (confirm('Forget every weapon icon the site has learned? It will ask you about each icon again.')) { await g.rpc('admin_capture_misc', { ...g.auth(), p: { forget_all: true } }); I.data = null; await refreshData(); } }
+    else if (a === 'cap-forget1') { if (confirm('Forget this icon? The site will ask about it again next time it shows up.')) { await g.rpc('admin_capture_misc', { ...g.auth(), p: { forget_template: +v } }); C.data = null; await loadIcons(); } }
     else if (a === 'cap-pick') { const [b, k] = v.split(':'); const s = document.getElementById('k_' + b); if (s) { s.value = k; s.scrollIntoView({ block: 'center' }); s.focus(); } }
   } catch (err) { g.toast(err.message, true); setStatus('Problem: ' + err.message); }
   finally { if (el.isConnected) el.disabled = false; }
 });
 addEventListener('beforeunload', e => { if (C.running) { e.preventDefault(); e.returnValue = ''; } });
 
-window.CGT_CAPTURE = { view, after, bountyHints, _C: C, _read: read, _parseLine: parseLine, _sigDist: sigDist };
+window.CGT_CAPTURE = { view, after, bountyHints, iconsView, _C: C, _read: read, _parseLine: parseLine, _sigDist: sigDist };
 })();

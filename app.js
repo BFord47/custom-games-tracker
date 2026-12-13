@@ -307,10 +307,10 @@ function playerView() {
 function adminView() {
   if (!isAdmin()) return '<main><div class="empty"><b>Admins only</b><a href="#home">Back home</a></div></main>';
   if (!S.admin) return '<main><div class="boot">Loading admin…</div></main>';
-  const tabs = [['night', 'Match night'], ['bounties', 'Bounty claims & payouts'], ['players', 'Players & access'], ['shop', 'Shop & purchases'], ['settings', 'Dog Tags & settings'], ['obs', 'Kill-feed capture']];
+  const tabs = [['night', 'Match night'], ['bounties', 'Bounty claims & payouts'], ['players', 'Players & access'], ['shop', 'Shop & purchases'], ['settings', 'Dog Tags & settings'], ['obs', 'Kill-feed capture'], ['icons', 'Kill feed icons']];
   const pend = S.admin.purchases.filter(p => p.status === 'pending').length;
   const openB = S.data.bounties.filter(b => b.status === 'open').length;
-  const body = { night: aNight, bounties: aBounties, players: aPlayers, shop: aShop, settings: aSettings, obs: aObs }[S.atab] || aNight;
+  const body = { night: aNight, bounties: aBounties, players: aPlayers, shop: aShop, settings: aSettings, obs: aObs, icons: () => window.CGT_CAPTURE ? window.CGT_CAPTURE.iconsView() : '' }[S.atab] || aNight;
   return `<div class="adm"><aside>
     <div style="display:flex;align-items:center;gap:8px;padding:0 10px 14px"><span class="osw" style="font-size:17px">Admin</span><span class="badge">${S.me.role === 'owner' ? 'OWNER' : 'CO-ADMIN'}</span></div>
     ${tabs.map(([id, l]) => `<button class="${S.atab === id ? 'on' : ''}" data-act="atab" data-v="${id}">${l}${id === 'shop' && pend ? ` <span class="or">(${pend})</span>` : ''}${id === 'bounties' && openB ? ` <span class="or">(${openB})</span>` : ''}</button>`).join('')}
