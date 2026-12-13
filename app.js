@@ -453,7 +453,7 @@ function loginView() {
     <a class="logo" href="#home">${LOGO}<span>CUSTOM GAMES TRACKER</span></a>
     <div><h2>${title}</h2><p class="mute small" style="margin:6px 0 0">${help}</p></div>
     ${!CFG.url ? '<p class="err">This site isn\'t connected to its database yet.</p>' : ''}
-    ${st !== 'set_pin' ? `<label class="f">Gamertag<input id="l_tag" autocomplete="username" value="${esc(S.loginTag)}" required></label>` : ''}
+    ${st !== 'set_pin' ? `<label class="f">Gamertag<input id="l_tag" autocomplete="username" value="${esc(S.loginTag)}" required></label><p class="note" style="color:var(--or3);margin-top:-8px">Your gamertag needs to be 100% accurate for this to work.</p>` : ''}
     <label class="f">${st === 'login' ? 'PIN' : 'New PIN'}<input id="l_pin" class="pinin" type="password" inputmode="numeric" maxlength="4" pattern="\\d{4}" autocomplete="${st === 'login' ? 'current-password' : 'new-password'}" ${st === 'login' ? '' : 'required'}></label>
     ${st !== 'login' ? '<label class="f">Type it again<input id="l_pin2" class="pinin" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password" required></label>' : ''}
     <div class="err" id="l_err"></div>
