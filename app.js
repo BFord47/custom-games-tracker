@@ -53,7 +53,7 @@ async function rpc(fn, args = {}) {
 }
 
 async function load(all) {
-  const jobs = [rpc('get_state').then(d => S.data = d)];
+  const jobs = [rpc('get_state').then(d => S.data = d), rpc('get_kills').then(d => S.kills = d).catch(() => S.kills = [])];
   if (S.me) jobs.push(rpc('my_state', auth()).then(d => { S.mine = d; S.me.role = d.role; save(); }));
   if (S.me && isAdmin() && (all || S.view === 'admin')) jobs.push(rpc('admin_state', auth()).then(d => S.admin = d));
   await Promise.all(jobs);
@@ -88,7 +88,7 @@ addEventListener('hashchange', async () => { readHash(); if (S.view === 'admin' 
 // ---------- stats ----------
 function stats(nights) {
   const st = {};
-  for (const p of S.data.players) st[p.id] = { id: p.id, m: 0, w: 0, l: 0, d: 0, nights: 0, bounties: 0 };
+  for (const p of S.data.players) st[p.id] = { id: p.id, m: 0, w: 0, l: 0, d: 0, nights: 0, bounties: 0, k: 0, dd: 0, wk: {} };
   for (const n of nights) {
     const seen = new Set();
     for (const m of n.matches) {
@@ -100,10 +100,13 @@ function stats(nights) {
     }
     for (const id of seen) if (st[id]) st[id].nights++;
   }
+  const ids = new Set(nights.map(n => n.id));
+  for (const k of S.kills || []) if (ids.has(k.n)) { if (st[k.k]) { st[k.k].k++; st[k.k].wk[k.w || 0] = (st[k.k].wk[k.w || 0] || 0) + 1; } if (st[k.v]) st[k.v].dd++; }
   for (const b of S.data.bounties) if (b.status === 'claimed' && st[b.claimed_by]) st[b.claimed_by].bounties++;
   return st;
 }
 const pct = s => s.m ? Math.round(100 * s.w / (s.w + s.l + s.d || 1)) + '%' : '—';
+const kd = s => s.dd ? (s.k / s.dd).toFixed(2) : (s.k ? s.k.toFixed(2) : '—');
 
 // ---------- views ----------
 function header() {
@@ -164,7 +167,7 @@ function calendarTab() {
 }
 
 function boardTab() {
-  const real = S.data.nights.filter(n => n.matches.length);
+  const real = S.data.nights.filter(n => n.matches.length || (S.kills || []).some(k => k.n === n.id));
   const nights = S.lb === 'last' ? real.slice(0, 1) : real;
   const st = stats(nights);
   const rows = S.data.players.map(p => ({ p, s: st[p.id] }))
@@ -172,11 +175,11 @@ function boardTab() {
   const btn = (v, l) => `<button class="btn ${S.lb === v ? 'pri' : 'ghost'}" data-act="lb" data-v="${v}">${l}</button>`;
   return `<section class="sec">
     <div class="sechead"><div><h2>Leaderboard</h2>${S.lb === 'last' && real[0] ? `<p>${niceDate(real[0].date)}</p>` : ''}</div><div class="btns">${btn('all', 'All time')}${btn('last', 'Last night')}</div></div>
-    <div class="scroll"><table class="t" style="min-width:680px"><thead><tr><th>Rank</th><th>Player</th><th class="r">Matches</th><th class="r">Wins</th><th class="r">Win %</th><th class="r">Bounties</th><th class="r">Dog Tags</th></tr></thead><tbody>
+    <div class="scroll"><table class="t" style="min-width:860px"><thead><tr><th>Rank</th><th>Player</th><th class="r">Matches</th><th class="r">Wins</th><th class="r">Win %</th><th class="r">Kills</th><th class="r">Deaths</th><th class="r">K/D</th><th class="r">Bounties</th><th class="r">Dog Tags</th></tr></thead><tbody>
     ${rows.map((r, i) => `<tr><td class="mono ${i ? 'mute' : 'or'}">${pad(i + 1)}</td><th><a href="#player/${r.p.id}" style="color:var(--ink)">${esc(r.p.gamertag)}</a></th>
-      <td class="r mono">${r.s.m}</td><td class="r mono">${r.s.w}</td><td class="r mono">${pct(r.s)}</td><td class="r mono">${r.s.bounties}</td><td class="r mono" style="color:var(--or3)">${r.p.tags}</td></tr>`).join('')}
+      <td class="r mono">${r.s.m}</td><td class="r mono">${r.s.w}</td><td class="r mono">${pct(r.s)}</td><td class="r mono">${r.s.k}</td><td class="r mono">${r.s.dd}</td><td class="r mono">${kd(r.s)}</td><td class="r mono">${r.s.bounties}</td><td class="r mono" style="color:var(--or3)">${r.p.tags}</td></tr>`).join('')}
     </tbody></table></div>
-    <p class="note">${real.length ? '' : 'No matches recorded yet. '}Kill and weapon stats get their own columns once the stat list is set and the OBS kill-feed capture is running.</p>
+    <p class="note">${real.length ? '' : 'No matches recorded yet. '}Kills and deaths come from the kill-feed capture.</p>
   </section>`;
 }
 
@@ -287,7 +290,8 @@ function playerView() {
   const stat = (v, l) => `<div class="card stat" style="padding:16px"><span class="mute small">${l}</span><b>${v}</b></div>`;
   return `<main>
     <section><p class="eyebrow"><a href="#players">PLAYERS</a></p><h1>${esc(p.gamertag)}</h1></section>
-    <div class="kv" style="grid-template-columns:repeat(auto-fill,minmax(160px,1fr))">${stat(s.m, 'Matches')}${stat(s.w, 'Wins')}${stat(pct(s), 'Win %')}${stat(s.nights, 'Nights played')}${stat(s.bounties, 'Bounties landed')}${stat(`<span style="color:var(--or3)">${p.tags}</span>`, 'Dog Tags')}</div>
+    <div class="kv" style="grid-template-columns:repeat(auto-fill,minmax(160px,1fr))">${stat(s.m, 'Matches')}${stat(s.w, 'Wins')}${stat(pct(s), 'Win %')}${stat(s.k, 'Kills')}${stat(s.dd, 'Deaths')}${stat(kd(s), 'K/D')}${stat(s.nights, 'Nights played')}${stat(s.bounties, 'Bounties landed')}${stat(`<span style="color:var(--or3)">${p.tags}</span>`, 'Dog Tags')}</div>
+    ${Object.keys(s.wk).length ? `<section class="sec"><span class="label">Kills by weapon</span><div class="chips">${Object.entries(s.wk).sort((a, b) => b[1] - a[1]).map(([w, n]) => `<span class="chip">${esc((S.data.weapons.find(x => x.id === +w) || {}).name || 'Unknown weapon')} · ${n}</span>`).join('')}</div></section>` : ''}
     ${onThem.length ? `<section class="sec"><span class="label">Bounties on ${esc(p.gamertag)}</span>${onThem.map(b => `<div class="bounty"><div class="who"><span>Die to <strong>${esc(b.weapon)}</strong></span><span class="mute small">Posted by ${esc(name(b.poster))}</span></div><span class="pay">${TAG}${b.payout}</span></div>`).join('')}</section>` : ''}
     <section class="sec"><span class="label">Match history</span>
       ${ms.length ? `<div class="scroll"><table class="t" style="min-width:520px"><thead><tr><th>Night</th><th>Match</th><th>Mode · Map</th><th>Result</th></tr></thead><tbody>
@@ -303,7 +307,7 @@ function playerView() {
 function adminView() {
   if (!isAdmin()) return '<main><div class="empty"><b>Admins only</b><a href="#home">Back home</a></div></main>';
   if (!S.admin) return '<main><div class="boot">Loading admin…</div></main>';
-  const tabs = [['night', 'Match night'], ['bounties', 'Bounty claims & payouts'], ['players', 'Players & access'], ['shop', 'Shop & purchases'], ['settings', 'Dog Tags & settings'], ['obs', 'OBS capture']];
+  const tabs = [['night', 'Match night'], ['bounties', 'Bounty claims & payouts'], ['players', 'Players & access'], ['shop', 'Shop & purchases'], ['settings', 'Dog Tags & settings'], ['obs', 'Kill-feed capture']];
   const pend = S.admin.purchases.filter(p => p.status === 'pending').length;
   const openB = S.data.bounties.filter(b => b.status === 'open').length;
   const body = { night: aNight, bounties: aBounties, players: aPlayers, shop: aShop, settings: aSettings, obs: aObs }[S.atab] || aNight;
@@ -356,6 +360,7 @@ function aBounties() {
   const open = S.data.bounties.filter(b => b.status === 'open');
   const posterCan = setting('poster_can_claim') === true;
   return `<div><p class="eyebrow">BOUNTIES</p><h1>Claims & payouts</h1></div>
+    ${window.CGT_CAPTURE ? window.CGT_CAPTURE.bountyHints() : ''}
     <section class="sec"><div class="sechead"><div><h3>Open bounties</h3><p>Pick who landed it, then pay it out. Until OBS reads the kill feed, you confirm these by hand.</p></div></div>
     ${open.length ? open.map(b => `<div class="bounty"><div class="who"><span class="tgt" style="font-size:19px">${esc(name(b.target))} <span class="mute" style="font-size:15px">· ${esc(b.weapon)}</span></span><span class="mute small">Posted by ${esc(name(b.poster))} · ${ago(b.created_at)}</span></div>
       <span class="pay" style="font-size:17px">${TAG}${b.payout}</span>
@@ -435,9 +440,7 @@ function aSettings() {
 }
 
 function aObs() {
-  return `<div><p class="eyebrow">OBS CAPTURE</p><h1>Kill-feed capture</h1></div>
-    <div class="empty" style="text-align:left"><b>Next phase</b>
-    The plan: OBS on the owner's PC screenshots the kill feed every 4 seconds and the end-of-game scoreboard. The site reads who killed who and with what, checks bounties automatically, and sends anything the kill feed and scoreboard disagree on to a mismatch queue. Screenshots get deleted at the end of the night. Until then, matches and bounty claims are entered by hand on the Match night and Bounty claims pages.</div>`;
+  return window.CGT_CAPTURE ? window.CGT_CAPTURE.view() : '<div class="empty"><b>Capture didn\'t load</b>Refresh the page.</div>';
 }
 
 // ---------- login ----------
@@ -500,6 +503,7 @@ function render() {
   $app.innerHTML = header() + v() + (S.view === 'admin' ? '' : '<footer>Custom Games Tracker · Private stats for invited players only</footer>');
   const wsel = document.getElementById('b_weapon');
   if (wsel) wsel.addEventListener('change', () => { const w = S.data.weapons.find(x => x.id === num(wsel.value)); document.querySelector('#b_preview .or').textContent = w?.payout ?? 0; });
+  if (S.view === 'admin' && S.atab === 'obs' && window.CGT_CAPTURE) window.CGT_CAPTURE.after();
 }
 
 // ---------- events ----------
@@ -583,6 +587,8 @@ document.addEventListener('submit', async e => {
 });
 
 document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && S.me && !S.busy) { try { await load(); render(); } catch (e) {} } });
+
+window.CGT = { S, rpc, auth, esc, name, toast, load, render, num, act, P };
 
 // ---------- start ----------
 (async () => {
