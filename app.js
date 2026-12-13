@@ -194,7 +194,7 @@ function bountyTab() {
   const claimed = S.data.bounties.filter(b => b.status === 'claimed').sort((a, b) => String(b.claimed_at).localeCompare(a.claimed_at)).slice(0, 8);
   const myOpen = open.find(b => b.poster === me);
   const posterCan = setting('poster_can_claim') === true;
-  const ws = S.data.weapons;
+  const ws = S.data.weapons.filter(w => w.payout > 0);
   const max = Math.max(1, ...ws.map(w => w.payout));
   const targets = S.data.players.filter(p => p.id !== me);
   const card = b => `<div class="bounty ${b.poster === me ? 'mine-b' : ''}">
@@ -367,11 +367,11 @@ function aBounties() {
       <select id="k_${b.id}" style="width:auto;min-width:170px"><option value="">Who landed it?</option>${S.data.players.filter(p => p.id !== b.target && (posterCan || p.id !== b.poster)).map(p => `<option value="${p.id}">${esc(p.gamertag)}</option>`).join('')}</select>
       <div class="btns"><button class="btn light" data-act="claim" data-v="${b.id}">Pay out</button><button class="btn danger" data-act="cancelb" data-v="${b.id}">Remove</button></div></div>`).join('') : '<div class="empty"><b>No open bounties</b></div>'}
     </section>
-    <section class="sec"><div class="sechead"><div><h3>Weapon payouts</h3><p>What each bounty pays. The more unique the weapon, the bigger the number should be. Changes apply to new bounties; ones already posted keep their payout. These starting amounts are placeholders.</p></div><button class="btn pri" data-act="addweapon">Add weapon</button></div>
+    <section class="sec"><div class="sechead"><div><h3>Weapon payouts</h3><p>What each bounty pays. The more unique the weapon, the bigger the number should be. Changes apply to new bounties; ones already posted keep their payout. Leave a price blank (or 0) to keep that item off the bounty list. These starting amounts are placeholders.</p></div><button class="btn pri" data-act="addweapon">Add weapon</button></div>
     <div class="scroll"><table class="t" style="min-width:640px"><thead><tr><th>Weapon / equipment</th><th>Type</th><th class="r">Payout</th><th class="r"></th></tr></thead><tbody>
     ${S.admin.weapons.filter(w => w.active).map(w => `<tr><td><input id="w_n_${w.id}" value="${esc(w.name)}"></td>
       <td><select id="w_c_${w.id}">${[['any', 'Anything'], ['gun', 'Any gun'], ['equipment', 'Equipment'], ['launcher', 'Launcher'], ['melee', 'Melee']].map(([v, l]) => `<option value="${v}" ${w.category === v ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
-      <td class="r"><input id="w_p_${w.id}" inputmode="numeric" value="${w.payout}" style="width:90px;text-align:right"></td>
+      <td class="r"><input id="w_p_${w.id}" inputmode="numeric" value="${w.payout ?? ''}" placeholder="None" style="width:90px;text-align:right"></td>
       <td class="r"><div class="btns" style="justify-content:flex-end"><button class="btn sub" data-act="saveweapon" data-v="${w.id}">Save</button><button class="btn danger" style="min-height:38px" data-act="delweapon" data-v="${w.id}">Remove</button></div></td></tr>`).join('')}
     </tbody></table></div></section>`;
 }

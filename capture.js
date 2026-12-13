@@ -465,13 +465,14 @@ function iconsView() {
   <form class="card" data-form="cap-addweapon" style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
     <label class="f" style="flex:2 1 220px">Weapon or equipment name<input id="ci_name" placeholder="e.g. Stun grenade" autocomplete="off"></label>
     <label class="f" style="flex:1 1 150px">Type<select id="ci_type">${TYPES.map(([v, l]) => `<option value="${v}" ${v === 'equipment' ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-    <label class="f" style="flex:1 1 120px">Bounty payout<input id="ci_pay" inputmode="numeric" value="15"></label>
+    <label class="f" style="flex:1 1 150px">Bounty price in Dog Tags (optional)<input id="ci_pay" inputmode="numeric" placeholder="Leave blank"></label>
     <button class="btn pri">Add</button>
-    <p class="note" style="flex-basis:100%">Every gun can share "Any gun", since guns count the same. Give equipment, launchers and melee their own entry. Anything you add also becomes a bounty option at the payout you set.</p>
+    <p class="note" style="flex-basis:100%">Every gun can share "Any gun", since guns count the same. Give equipment, launchers and melee their own entry. Leave the price blank to keep it off the bounty list; it only becomes a bounty option once it has a Dog Tags price (set it on Bounty claims & payouts).</p>
   </form>
   <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(280px,1fr))">
   ${ws.map(w => { const ts = by[w.id] || []; return `<div class="card stack" style="gap:10px;padding:16px">
     <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><h3 style="font-size:18px">${esc(w.name)}</h3><span class="mute small">${tname(w.category)}</span></div>
+    <span class="small" style="color:${w.payout > 0 ? 'var(--or3)' : 'var(--dim)'}">${w.payout > 0 ? 'Bounty option · ' + w.payout + ' Dog Tags' : 'Not a bounty option (no price)'}</span>
     <span class="mute small">${ts.length ? ts.length + ' learned icon' + (ts.length === 1 ? '' : 's') : 'No icons learned yet'}</span>
     ${ts.length ? `<div class="stack" style="gap:8px">${ts.map(t => `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><img src="${sigImg(t.sig)}" alt="Learned icon" style="width:80px;height:28px;image-rendering:pixelated;background:#000;border-radius:4px">${move(t)}<button class="btn danger" style="min-height:32px;padding:0 10px" data-act="cap-forget1" data-v="${t.id}" aria-label="Forget this icon">Forget</button></div>`).join('')}</div>` : ''}
     <div style="margin-top:auto"><button class="linkbtn small" style="padding:0" data-act="delweapon" data-v="${w.id}">Remove ${esc(w.name)} from the list</button></div>
@@ -489,7 +490,7 @@ document.addEventListener('submit', async e => {
   const name = $('ci_name').value.trim();
   if (!name) { G().toast('Enter a name.', true); return; }
   try {
-    await G().rpc('admin_save_weapon', { ...G().auth(), p: { name, category: $('ci_type').value, payout: Math.max(0, parseInt($('ci_pay').value, 10) || 0) } });
+    await G().rpc('admin_save_weapon', { ...G().auth(), p: { name, category: $('ci_type').value, payout: parseInt($('ci_pay').value, 10) > 0 ? parseInt($('ci_pay').value, 10) : null } });
     await G().load(); G().toast(name + ' added'); G().render();
   } catch (err) { G().toast(err.message, true); }
 });
