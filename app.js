@@ -335,7 +335,7 @@ function aNight() {
   const maps = [...new Set(S.admin.nights.flatMap(n => n.matches.map(m => m.map)).filter(Boolean))];
   return `<div class="sechead"><div><p class="eyebrow">MATCH NIGHT · ${esc(niceDate(open.date).toUpperCase())}</p><h1>${open.test ? 'Test session' : 'Tonight\'s session'}</h1></div>
     <button class="btn danger" data-act="endnight" data-v="${open.id}">${open.test ? 'End test & wipe it' : 'End night'}</button></div>
-    ${open.test ? '<div class="testbar"><b>TEST MODE: NOTHING COUNTS</b>Matches here never reach the leaderboard, profiles or anyone\'s Dog Tags. Ending the session deletes it.</div>' : ''}
+    ${open.test ? '<div class="testbar"><b>TEST MODE: NOTHING COUNTS</b>Matches here never reach the leaderboard, profiles or anyone\'s Dog Tags. Ending the session deletes it.<div style="margin-top:10px"><button class="btn light" data-act="exittest" data-v="' + open.id + '">Exit test mode</button></div></div>' : ''}
     <div class="kv"><div class="card stat"><span class="mute small">Matches tonight</span><b>${live.length}</b></div><div class="card stat"><span class="mute small">Players so far</span><b>${played.size}</b></div>
       <div class="card stat"><span class="mute small">Show-up Dog Tags</span><b>+${open.test ? 0 : num(S.admin.settings.show_tags)}</b><span class="small mute">each, paid when you end the night</span></div></div>
     <form class="card stack" data-form="match">
@@ -523,6 +523,12 @@ document.addEventListener('click', async e => {
     case 'cancelb': if (confirm('Take this bounty down?')) await act('cancel_bounty', { p_bounty: num(v) }, 'Bounty taken down'); break;
     case 'buy': { const it = S.data.items.find(i => i.id === num(v)); if (it && confirm(`Buy ${it.name} for ${it.price} Dog Tags?`)) await act('buy_item', { p_item: it.id }, `Bought ${it.name}. An admin will sort it out.`); break; }
     case 'team': S.draft[v1] = v2; render(); break;
+    case 'exittest': {
+      if (!confirm('Exit test mode? Everything from this test session is wiped and a real match night starts now. Icons the site learned are kept.')) break;
+      try { await rpc('admin_end_night', { ...auth(), p_night: num(v) }); } catch (e) { toast(e.message, true); break; }
+      await act('admin_start_night', { p_test: false, p_date: S.data.today }, 'Test mode is off. A real match night has started.');
+      break;
+    }
     case 'discard': if (confirm('Discard this match? Its results and Dog Tags are wiped.')) await act('admin_discard_match', { p_match: num(v) }, 'Match discarded'); break;
     case 'endnight': {
       const n = S.admin.nights.find(x => x.id === num(v));

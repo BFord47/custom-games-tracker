@@ -370,7 +370,7 @@ function view() {
   const pOpts = sel => '<option value="">Pick</option>' + players.map(p => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${esc(p.gamertag)}</option>`).join('');
   const wOpts = sel => '<option value="">Unknown / skip weapon</option>' + weapons.map(w => `<option value="${w.id}" ${w.id === sel ? 'selected' : ''}>${esc(w.name)}</option>`).join('');
   return `${head}
-  ${open.test ? '<div class="testbar"><b>TEST MODE: NOTHING COUNTS</b>Kills read during a test session are wiped when you end it. Icons you teach the site are kept.</div>' : ''}
+  ${open.test ? '<div class="testbar"><b>TEST MODE: NOTHING COUNTS</b>Kills read during a test session are wiped when you end it. Icons you teach the site are kept.<div style="margin-top:10px"><button class="btn light" data-act="exittest" data-v="' + open.id + '">Exit test mode</button></div></div>' : ''}
   <section class="card stack">
     <h3>1. Pick what to read</h3>
     <p class="note">Use Chrome or Edge on the PC you play on. Click Share screen and pick your <strong>entire screen</strong> (not a window), then start the game as normal. Keep this tab open; it keeps reading while you play in fullscreen.</p>
