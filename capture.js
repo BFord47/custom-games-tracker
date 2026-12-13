@@ -7,6 +7,36 @@ const TESS = LOCAL
   ? { script: '/vendor/tesseract.js/dist/tesseract.min.js', opts: { workerPath: '/vendor/tesseract.js/dist/worker.min.js', corePath: '/vendor/tesseract.js-core', langPath: '/vendor/@tesseract.js-data/eng/4.0.0_best_int' } }
   : { script: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js', opts: {} };
 const SCALE = 3, SIG_W = 40, SIG_H = 14, MATCH = 0.14, DEDUPE_MS = 12000;
+let MIN_SAT = 0.6; // each read runs strict (0.6) and loose (0.45) color passes and keeps what either finds
+// MW kill-feed names use fixed colors (blue, orange-red, yellow) that fade with age; weapon icons are white.
+function hue(r, g, b, mx, mn) {
+  const d = mx - mn; if (!d) return 0;
+  let h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h *= 60; return h < 0 ? h + 360 : h;
+}
+// Name colors aren't fixed (team colors, color-blind settings), so each read finds the main strong colors
+// inside the box and treats those as text. If the names are white, it falls back to bright, colorless pixels.
+function palette(d) {
+  const bins = new Array(36).fill(0); let sat = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i], g = d[i + 1], b = d[i + 2], mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    if (mx < 85 || (mx - mn) / mx < MIN_SAT) continue;
+    bins[Math.floor(hue(r, g, b, mx, mn) / 10) % 36]++; sat++;
+  }
+  if (sat < d.length / 4 * 0.004) return { white: true };
+  const top = Math.max(...bins), keep = new Set();
+  bins.forEach((n, i) => { if (n >= top * 0.25) { keep.add(i); keep.add((i + 1) % 36); keep.add((i + 35) % 36); } });
+  return { keep };
+}
+function isText(r, g, b, pal) {
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+  if (pal.white) return mx >= 200 && (mx - mn) / mx < 0.15;
+  if (mx < 85 || (mx - mn) / mx < MIN_SAT) return false;
+  const h = hue(r, g, b, mx, mn);
+  // current MW kill-feed colors (blue, orange-red, yellow), plus whatever strong colors this box shows
+  return (h >= 172 && h <= 198) || (h >= 6 && h <= 22) || (h >= 34 && h <= 50) || pal.keep.has(Math.floor(h / 10) % 36);
+}
+const isIcon = (r, g, b) => { const mx = Math.max(r, g, b), mn = Math.min(r, g, b); return mx >= 185 && (mx - mn) / mx < 0.2; };
 
 const C = {
   stream: null, track: null, video: null, frame: null, region: null, thr: 170, every: 4,
@@ -89,7 +119,8 @@ function cropRegion() {
   cx.drawImage(f, sx, sy, sw, sh, 0, 0, col.width, col.height);
   const proc = document.createElement('canvas'); proc.width = col.width; proc.height = col.height;
   const img = cx.getImageData(0, 0, col.width, col.height), d = img.data;
-  for (let i = 0; i < d.length; i += 4) { const v = Math.max(d[i], d[i + 1], d[i + 2]) >= C.thr ? 0 : 255; d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255; }
+  const pal = palette(d);
+  for (let i = 0; i < d.length; i += 4) { const v = isText(d[i], d[i + 1], d[i + 2], pal) ? 0 : 255; d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255; }
   proc.getContext('2d').putImageData(img, 0, 0);
   return { col, proc };
 }
@@ -101,14 +132,14 @@ function signature(col, x0, y0, x1, y1) {
   const v = new Uint8Array(w * h);
   let bx0 = w, by0 = h, bx1 = -1, by1 = -1;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const i = (y * w + x) * 4, b = Math.max(d[i], d[i + 1], d[i + 2]);
+    const i = (y * w + x) * 4, b = isIcon(d[i], d[i + 1], d[i + 2]) ? 255 : 0;
     v[y * w + x] = b;
-    if (b >= C.thr) { if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y; }
+    if (b) { if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y; }
   }
   if (bx1 - bx0 < 4 || by1 - by0 < 3) return null;
   {
     const cols = new Array(w).fill(0);
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (v[y * w + x] >= C.thr) cols[x]++;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (v[y * w + x]) cols[x]++;
     const gapMax = 4 * SCALE; let best = null, run = null, blank = 0;
     for (let x = 0; x <= w; x++) {
       const on = x < w && cols[x] > 0;
@@ -117,7 +148,7 @@ function signature(col, x0, y0, x1, y1) {
     }
     if (best) {
       bx0 = best.a; bx1 = best.b; by0 = h; by1 = -1;
-      for (let y = 0; y < h; y++) for (let x = bx0; x <= bx1; x++) if (v[y * w + x] >= C.thr) { if (y < by0) by0 = y; if (y > by1) by1 = y; }
+      for (let y = 0; y < h; y++) for (let x = bx0; x <= bx1; x++) if (v[y * w + x]) { if (y < by0) by0 = y; if (y > by1) by1 = y; }
       if (bx1 - bx0 < 4 || by1 - by0 < 3) return null;
     }
   }
@@ -127,7 +158,7 @@ function signature(col, x0, y0, x1, y1) {
     const ya = by0 + Math.floor(gy * bh / SIG_H), yb = by0 + Math.max(Math.floor((gy + 1) * bh / SIG_H), Math.floor(gy * bh / SIG_H) + 1);
     const xa = bx0 + Math.floor(gx * bw / SIG_W), xb = bx0 + Math.max(Math.floor((gx + 1) * bw / SIG_W), Math.floor(gx * bw / SIG_W) + 1);
     let s = 0, n = 0;
-    for (let y = ya; y < yb && y < h; y++) for (let x = xa; x < xb && x < w; x++) { s += v[y * w + x] >= C.thr ? 255 : 0; n++; }
+    for (let y = ya; y < yb && y < h; y++) for (let x = xa; x < xb && x < w; x++) { s += v[y * w + x]; n++; }
     out[gy * SIG_W + gx] = n ? s / n : 0; if (out[gy * SIG_W + gx] > mx) mx = out[gy * SIG_W + gx];
   }
   let bin = ''; for (const b of out) bin += String.fromCharCode(b);
@@ -148,7 +179,7 @@ function matchIcon(sig) {
 }
 
 // ---------- names ----------
-const norm = s => String(s).toLowerCase().replace(/\[[^\]]*\]/g, '').replace(/[0o]/g, 'o').replace(/[1il|!]/g, 'i').replace(/5/g, 's').replace(/8/g, 'b').replace(/[^a-z0-9]/g, '');
+const norm = s => String(s).toLowerCase().replace(/^[^\]]{0,10}\]/, '').replace(/\[[^\]]*\]/g, '').replace(/[0o]/g, 'o').replace(/[1il|!]/g, 'i').replace(/5/g, 's').replace(/8/g, 'b').replace(/[^a-z0-9]/g, '');
 function lev(a, b) {
   const m = a.length, n = b.length; if (!m) return n; if (!n) return m;
   let p = Array.from({ length: n + 1 }, (_, j) => j);
@@ -184,21 +215,30 @@ function parseLine(line) {
 async function read(send) {
   if (!C.frame) throw new Error('Share your screen or load a screenshot first.');
   if (!C.region) throw new Error('Drag a box around the kill feed first.');
-  const { col, proc } = cropRegion();
-  drawProc(proc);
   const w = await ocr();
-  const { data } = await w.recognize(proc);
+  const passes = [];
+  for (const ms of [0.6, 0.45]) {
+    MIN_SAT = ms;
+    const { col, proc } = cropRegion();
+    if (ms === 0.6) drawProc(proc);
+    const { data } = await w.recognize(proc);
+    passes.push({ col, data });
+  }
+  MIN_SAT = 0.6;
   C.stats.reads++;
-  C.lastText = (data.text || '').trim();
-  const found = [];
-  for (const line of data.lines || []) {
+  C.lastText = (passes[0].data.text || '').trim();
+  const found = [], seen = new Set();
+  for (const { col, data } of passes) for (const line of data.lines || []) {
     const k = parseLine(line); if (!k) continue;
+    if (seen.has(k.killer + '-' + k.victim)) continue;
+    seen.add(k.killer + '-' + k.victim);
     C.stats.lines++;
     const pad = (k.y1 - k.y0) * 0.25;
     const s = signature(col, k.ix0 + 2, k.y0 - pad, k.ix1 - 2, k.y1 + pad);
     const m = s ? matchIcon(s.sig) : null;
-    const sure = k.ks >= 0.85 && k.vs >= 0.85 && !!m;
-    found.push({ killer: k.killer, victim: k.victim, weapon: m ? m.weapon : null, status: sure ? 'confirmed' : 'review', raw: k.raw, sig: s?.sig || null, icon: sure ? null : (s?.icon || null), conf: Math.round(Math.min(k.ks, k.vs, m ? 1 - m.d : 0.5) * 100) / 100 });
+    // the kill counts as soon as both names are sure; an unknown icon just waits for you to name the weapon
+    const sure = k.ks >= 0.85 && k.vs >= 0.85;
+    found.push({ killer: k.killer, victim: k.victim, weapon: m ? m.weapon : null, status: sure ? 'confirmed' : 'review', raw: k.raw, sig: s?.sig || null, icon: m ? null : (s?.icon || null), conf: Math.round(Math.min(k.ks, k.vs, m ? 1 - m.d : 0.5) * 100) / 100 });
   }
   C.parsed = found;
   let fresh = found;
@@ -303,7 +343,7 @@ function view() {
   if (C.nightId !== open.id) { C.nightId = open.id; C.data = null; C.recent.clear(); }
   if (!C.data) { refreshData(); return head + '<div class="boot">Loading…</div>'; }
   const players = S.data.players, weapons = (S.admin.weapons || []).filter(w => w.active && w.category !== 'any');
-  const review = C.data.kills.filter(k => k.status === 'review');
+  const review = C.data.kills.filter(k => k.status === 'review' || (k.status === 'confirmed' && !k.weapon && okIcon(k.icon)));
   const done = C.data.kills.filter(k => k.status === 'confirmed').slice(0, 40);
   const pOpts = sel => '<option value="">Pick</option>' + players.map(p => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${esc(p.gamertag)}</option>`).join('');
   const wOpts = sel => '<option value="">Unknown / skip weapon</option>' + weapons.map(w => `<option value="${w.id}" ${w.id === sel ? 'selected' : ''}>${esc(w.name)}</option>`).join('');
@@ -322,11 +362,10 @@ function view() {
     <p class="note">${C.frame ? 'Drag a box around where kill-feed lines show up on screen. Leave a little room for the longest names, and box only the kill feed.' : 'Share your screen or load a screenshot to see it here.'}</p>
     <canvas id="cap_prev" style="width:100%;border-radius:8px;background:#000;cursor:crosshair;${C.frame ? '' : 'display:none'}"></canvas>
     <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(220px,1fr));align-items:end">
-      <label class="f">Text brightness cutoff: <span id="cap_thr_v">${C.thr}</span><input type="range" id="cap_thr" min="80" max="250" value="${C.thr}" style="padding:0"></label>
       <label class="f">Read every (seconds)<select id="cap_every">${[2, 3, 4, 5, 6].map(s => `<option ${s === C.every ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
       <div class="btns"><button class="btn light" data-act="cap-save">Save box & settings</button><button class="btn ghost" data-act="cap-test">Test read</button></div>
     </div>
-    <p class="note">The black-and-white strip below is what the reader sees. Names should be crisp black text on white. Move the cutoff until they are.</p>
+    <p class="note">The strip below is what the reader sees: kill-feed names in black, everything else white. Check it while a kill is showing.</p>
     <canvas id="cap_proc" style="width:100%;background:#fff;border-radius:6px"></canvas>
     <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">
       <div class="stack" style="gap:6px"><span class="label">Text it read</span><pre id="cap_text" class="mono small" style="margin:0;white-space:pre-wrap;color:var(--soft)">${esc(C.lastText || '—')}</pre></div>
@@ -338,10 +377,10 @@ function view() {
     <div class="btns">${C.running ? '<button class="btn danger" data-act="cap-stop">Stop reading</button>' : '<button class="btn pri" data-act="cap-start">Start reading</button>'}</div>
     <p class="mono small" id="cap_counts"></p>
     <p class="note" id="cap_status">${esc(C.status)}</p>
-    <p class="note">Kills where both names and the weapon icon are recognized count right away. Anything it isn't sure about goes to the review list below. The same kill seen in back-to-back reads is only saved once. Screenshots are never stored; only a tiny picture of an unknown icon is kept until you review it.</p>
+    <p class="note">Kills where both names are read clearly count right away. If it doesn't know the weapon icon yet, it asks you below. Kills it isn't sure about wait in the review list. The same kill seen in back-to-back reads is only saved once. Screenshots are never stored; only a tiny picture of an unknown icon is kept until you review it.</p>
   </section>
   <section class="sec">
-    <div class="sechead"><div><h3>Review (${review.length})</h3><p>Fix the names if needed, pick the weapon, and confirm. Leave "Remember this icon" on and the site recognizes that icon by itself next time. Any gun counts as Any gun; equipment and launchers get their own entry.</p></div>
+    <div class="sechead"><div><h3>Review (${review.length})</h3><p>Kills it wasn't sure about, plus kills that already count but have a weapon icon it hasn't learned yet. Fix names if needed, pick the weapon, and save. Leave "Remember this icon" on and it recognizes that icon by itself next time. Every gun goes under Any gun; equipment and launchers get their own entry.</p></div>
       <div class="btns"><button class="btn ghost" id="cap_newreview" data-act="cap-refresh" style="${C.newReview ? '' : 'display:none'}">${C.newReview} new to review. Show them</button><button class="btn ghost" data-act="cap-refresh">Refresh</button></div></div>
     ${review.length ? review.map(k => `<div class="bounty" style="align-items:flex-end">
       <div class="stack" style="gap:4px;min-width:120px">${okIcon(k.icon) ? `<img src="${k.icon}" alt="Weapon icon from the kill feed" style="height:32px;image-rendering:pixelated;background:#000;padding:4px;border-radius:4px;align-self:flex-start">` : '<span class="dim small">No icon</span>'}<span class="mute small">${esc(k.raw || '')}</span></div>
@@ -349,7 +388,7 @@ function view() {
       <label class="f" style="flex:1 1 140px">Died<select id="rk_v_${k.id}">${pOpts(k.victim)}</select></label>
       <label class="f" style="flex:1 1 170px">Weapon<select id="rk_w_${k.id}">${wOpts(k.weapon)}</select></label>
       <label style="display:flex;gap:8px;align-items:center;font-size:13px;color:var(--mute)"><input type="checkbox" id="rk_l_${k.id}" ${k.sig && !k.weapon ? 'checked' : ''} ${k.sig ? '' : 'disabled'}>Remember this icon</label>
-      <div class="btns"><button class="btn light" data-act="cap-ok" data-v="${k.id}">Confirm</button><button class="btn danger" data-act="cap-no" data-v="${k.id}">Not a kill</button></div></div>`).join('') : '<p class="note">Nothing waiting.</p>'}
+      <div class="btns"><button class="btn light" data-act="cap-ok" data-v="${k.id}">${k.status === 'confirmed' ? 'Save weapon' : 'Confirm'}</button><button class="btn danger" data-act="cap-no" data-v="${k.id}">Not a kill</button></div></div>`).join('') : '<p class="note">Nothing waiting.</p>'}
   </section>
   <section class="sec"><h3>Counted tonight (${C.data.kills.filter(k => k.status === 'confirmed').length})</h3>
     ${done.length ? `<div class="scroll"><table class="t" style="min-width:560px"><thead><tr><th>Got the kill</th><th>Weapon</th><th>Died</th><th class="r"></th></tr></thead><tbody>${done.map(k => `<tr><th>${esc(G().name(k.killer))}</th><td class="mute">${k.weapon ? esc(wname(k.weapon)) : '—'}</td><td>${esc(G().name(k.victim))}</td><td class="r"><button class="btn danger" style="min-height:36px" data-act="cap-no" data-v="${k.id}">Remove</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="note">No kills counted yet tonight.</p>'}
