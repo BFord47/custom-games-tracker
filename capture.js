@@ -36,7 +36,7 @@ function isText(r, g, b, pal) {
   // current MW kill-feed colors (blue, orange-red, yellow), plus whatever strong colors this box shows
   return (h >= 172 && h <= 198) || (h >= 6 && h <= 22) || (h >= 34 && h <= 50) || pal.keep.has(Math.floor(h / 10) % 36);
 }
-const isIcon = (r, g, b) => { const mx = Math.max(r, g, b), mn = Math.min(r, g, b); return mx >= 185 && (mx - mn) / mx < 0.2; };
+const isIcon = (r, g, b) => { const mx = Math.max(r, g, b), mn = Math.min(r, g, b); return mx >= 165 && (mx - mn) / mx < 0.38; };
 
 const C = {
   stream: null, track: null, video: null, frame: null, region: null, thr: 170, every: 4,
@@ -140,12 +140,15 @@ function signature(col, x0, y0, x1, y1) {
   {
     const cols = new Array(w).fill(0);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (v[y * w + x]) cols[x]++;
-    const gapMax = 4 * SCALE; let best = null, run = null, blank = 0;
+    const gapMax = 4 * SCALE; let best = null, run = null, blank = 0; const runs = [];
     for (let x = 0; x <= w; x++) {
       const on = x < w && cols[x] > 0;
       if (on) { if (!run) run = { a: x, b: x, n: 0 }; run.b = x; run.n += cols[x]; blank = 0; }
-      else if (run) { blank++; if (blank > gapMax || x === w) { if (!best || run.n > best.n) best = run; run = null; blank = 0; } }
+      else if (run) { blank++; if (blank > gapMax || x === w) { runs.push(run); run = null; blank = 0; } }
     }
+    // the weapon is the first real icon after the killer's name; a headshot skull may follow it
+    const big = Math.max(0, ...runs.map(r => r.n));
+    best = runs.find(r => r.n >= big * 0.2) || null;
     if (best) {
       bx0 = best.a; bx1 = best.b; by0 = h; by1 = -1;
       for (let y = 0; y < h; y++) for (let x = bx0; x <= bx1; x++) if (v[y * w + x]) { if (y < by0) by0 = y; if (y > by1) by1 = y; }
@@ -238,7 +241,11 @@ async function read(send) {
     const m = s ? matchIcon(s.sig) : null;
     // the kill counts as soon as both names are sure; an unknown icon just waits for you to name the weapon
     const sure = k.ks >= 0.85 && k.vs >= 0.85;
-    found.push({ killer: k.killer, victim: k.victim, weapon: m ? m.weapon : null, status: sure ? 'confirmed' : 'review', raw: k.raw, sig: s?.sig || null, icon: m ? null : (s?.icon || null), conf: Math.round(Math.min(k.ks, k.vs, m ? 1 - m.d : 0.5) * 100) / 100 });
+    found.push({ y0: k.y0, y1: k.y1, killer: k.killer, victim: k.victim, weapon: m ? m.weapon : null, status: sure ? 'confirmed' : 'review', raw: k.raw, sig: s?.sig || null, icon: m ? null : (s?.icon || null), conf: Math.round(Math.min(k.ks, k.vs, m ? 1 - m.d : 0.5) * 100) / 100 });
+  }
+  if (found.some(f => f.status === 'review' || f.icon)) {
+    const shot = snapshot(found);
+    found.forEach(f => { if (f.status === 'review' || f.icon) f.shot = shot(f); });
   }
   C.parsed = found;
   let fresh = found;
@@ -256,6 +263,20 @@ async function read(send) {
   }
   showResults();
   return fresh;
+}
+
+// A small picture of the kill-feed box with the line in question outlined, for the review list.
+function snapshot() {
+  const r = C.region, f = C.frame;
+  const sx = Math.round(r.x * f.width), sy = Math.round(r.y * f.height), sw = Math.max(8, Math.round(r.w * f.width)), sh = Math.max(8, Math.round(r.h * f.height));
+  const k = Math.min(1, 640 / sw);
+  return line => {
+    const cv = document.createElement('canvas'); cv.width = Math.round(sw * k); cv.height = Math.round(sh * k);
+    const x = cv.getContext('2d'); x.drawImage(f, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
+    const pad = 3, y0 = line.y0 / SCALE * k - pad, y1 = line.y1 / SCALE * k + pad;
+    x.strokeStyle = '#FF7A1A'; x.lineWidth = 3; x.strokeRect(2, Math.max(2, y0), cv.width - 4, Math.min(cv.height - 4, y1 - y0));
+    return cv.toDataURL('image/jpeg', 0.7);
+  };
 }
 
 // ---------- loop ----------
@@ -333,6 +354,7 @@ function showResults() {
 }
 const wname = id => (G().S.admin?.weapons || []).find(w => w.id === id)?.name || 'Unknown weapon';
 const okIcon = s => typeof s === 'string' && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(s);
+const okShot = s => typeof s === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(s);
 
 // ---------- views ----------
 function view() {
@@ -373,13 +395,14 @@ function view() {
     <div class="btns">${C.running ? '<button class="btn danger" data-act="cap-stop">Stop reading</button>' : '<button class="btn pri" data-act="cap-start">Start reading</button>'}</div>
     <p class="mono small" id="cap_counts"></p>
     <p class="note" id="cap_status">${esc(C.status)}</p>
-    <p class="note">Kills where both names are read clearly count right away. If it doesn't know the weapon icon yet, it asks you below. Kills it isn't sure about wait in the review list. The same kill seen in back-to-back reads is only saved once. Screenshots are never stored; only a tiny picture of an unknown icon is kept until you review it.</p>
+    <p class="note">Kills where both names are read clearly count right away. If it doesn't know the weapon icon yet, it asks you below. Kills it isn't sure about wait in the review list. The same kill seen in back-to-back reads is only saved once. Nothing is stored for kills it reads clearly. For anything in review it keeps a small picture of the kill-feed box, with the line outlined, until you review it.</p>
   </section>
   <section class="sec">
     <div class="sechead"><div><h3>Review (${review.length})</h3><p>Kills it wasn't sure about, plus kills that already count but have a weapon icon it hasn't learned yet. Fix names if needed, pick the weapon, and save. Leave "Remember this icon" on and it recognizes that icon by itself next time. Every gun goes under Any gun; equipment and launchers get their own entry.</p></div>
       <div class="btns"><button class="btn ghost" id="cap_newreview" data-act="cap-refresh" style="${C.newReview ? '' : 'display:none'}">${C.newReview} new to review. Show them</button><button class="btn ghost" data-act="cap-refresh">Refresh</button></div></div>
     ${review.length ? review.map(k => `<div class="bounty" style="align-items:flex-end">
-      <div class="stack" style="gap:4px;min-width:120px">${okIcon(k.icon) ? `<img src="${k.icon}" alt="Weapon icon from the kill feed" style="height:32px;image-rendering:pixelated;background:#000;padding:4px;border-radius:4px;align-self:flex-start">` : '<span class="dim small">No icon</span>'}<span class="mute small">${esc(k.raw || '')}</span></div>
+      ${okShot(k.shot) ? `<img src="${k.shot}" alt="The kill feed when this kill was read; the line in question is outlined in orange" style="flex-basis:100%;max-width:640px;width:100%;border-radius:6px">` : ''}
+      <div class="stack" style="gap:4px;min-width:120px">${okIcon(k.icon) ? `<img src="${k.icon}" alt="Weapon icon from the kill feed" style="height:32px;image-rendering:pixelated;background:#000;padding:4px;border-radius:4px;align-self:flex-start">` : '<span class="dim small">No icon</span>'}</div>
       <label class="f" style="flex:1 1 140px">Got the kill<select id="rk_k_${k.id}">${pOpts(k.killer)}</select></label>
       <label class="f" style="flex:1 1 140px">Died<select id="rk_v_${k.id}">${pOpts(k.victim)}</select></label>
       <label class="f" style="flex:1 1 170px">Weapon<select id="rk_w_${k.id}">${wOpts(k.weapon)}</select></label>
