@@ -7,7 +7,7 @@ const TESS = LOCAL
   ? { script: '/vendor/tesseract.js/dist/tesseract.min.js', opts: { workerPath: '/vendor/tesseract.js/dist/worker.min.js', corePath: '/vendor/tesseract.js-core', langPath: '/vendor/@tesseract.js-data/eng/4.0.0_best_int' } }
   : { script: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js', opts: {} };
 const SCALE = 3, SIG_W = 40, SIG_H = 14, MATCH = 0.14, DEDUPE_MS = 12000;
-let MIN_SAT = 0.6; // each read runs strict (0.6) and loose (0.45) color passes and keeps what either finds
+let MIN_SAT = 0.6; // each read runs strict (0.6) and loose (0.3) color passes and keeps what either finds; faint team colors need the loose one
 // MW kill-feed names use fixed colors (blue, orange-red, yellow) that fade with age; weapon icons are white.
 function hue(r, g, b, mx, mn) {
   const d = mx - mn; if (!d) return 0;
@@ -36,7 +36,9 @@ function isText(r, g, b, pal) {
   // current MW kill-feed colors (blue, orange-red, yellow), plus whatever strong colors this box shows
   return (h >= 172 && h <= 198) || (h >= 6 && h <= 22) || (h >= 34 && h <= 50) || pal.keep.has(Math.floor(h / 10) % 36);
 }
-const isIcon = (r, g, b) => { const mx = Math.max(r, g, b), mn = Math.min(r, g, b); return mx >= 165 && (mx - mn) / mx < 0.38; };
+// icons are white; on a light wall they're still brighter than what's behind them, so the cutoff adapts
+let ICON_MIN = 165;
+const isIcon = (r, g, b) => { const mx = Math.max(r, g, b), mn = Math.min(r, g, b); return mx >= ICON_MIN && (mx - mn) / mx < 0.38; };
 
 const C = {
   stream: null, track: null, video: null, frame: null, region: null, thr: 170, every: 4,
@@ -129,6 +131,8 @@ function signature(col, x0, y0, x1, y1) {
   const w = x1 - x0, h = y1 - y0;
   if (w < 6 || h < 6) return null;
   const d = col.getContext('2d', { willReadFrequently: true }).getImageData(x0, y0, w, h).data;
+  { const br = []; for (let i = 0; i < d.length; i += 16) br.push(Math.max(d[i], d[i + 1], d[i + 2])); br.sort((p, q) => p - q);
+    ICON_MIN = Math.max(165, Math.min(238, br[Math.floor(br.length * 0.6)] + 22)); }
   const v = new Uint8Array(w * h);
   let bx0 = w, by0 = h, bx1 = -1, by1 = -1;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -220,7 +224,7 @@ async function read(send) {
   if (!C.region) throw new Error('Drag a box around the kill feed first.');
   const w = await ocr();
   const passes = [];
-  for (const ms of [0.6, 0.45]) {
+  for (const ms of [0.6, 0.3]) {
     MIN_SAT = ms;
     const { col, proc } = cropRegion();
     if (ms === 0.6) drawProc(proc);
