@@ -234,7 +234,13 @@ function parseLine(line) {
     const score = a.s + b.s;
     if (!best || score > best.score) best = { a, b, score };
   }
-  if (!best) return null;
+  if (!best) {
+    // no killer we know: a death on its own (suicide, fall, or a killer name we couldn't read).
+    // Only the name furthest right can be the one who died, and nothing readable may follow it.
+    const v = cands.filter(c => c.s >= 0.85).sort((a, b) => b.j - a.j || b.s - a.s)[0];
+    if (!v || words.slice(v.j + 1).some(w => norm(w.text).length > 2)) return null;
+    return { single: true, killer: null, victim: v.p, ks: 1, vs: 1, nx0: v.x0, y0: line.bbox.y0, y1: line.bbox.y1, raw: line.text.trim() };
+  }
   // a slightly misread name still counts as sure if no other player comes close
   const sure = c => c.s >= 0.85 || (c.s >= 0.75 && !cands.some(o => o.p !== c.p && o.i <= c.j && o.j >= c.i && o.s > c.s - 0.2));
   return { killer: best.a.p, victim: best.b.p, ks: sure(best.a) ? 1 : best.a.s, vs: sure(best.b) ? 1 : best.b.s, ix0: best.a.x1, ix1: best.b.x0, y0: line.bbox.y0, y1: line.bbox.y1, raw: line.text.trim() };
@@ -257,13 +263,18 @@ async function read(send) {
   C.stats.reads++;
   C.lastText = passes.map(p => (p.data.text || '').trim()).filter(Boolean).join('\n');
   const found = [], seen = new Set();
-  for (const { col, data } of passes) for (const line of data.lines || []) {
-    const k = parseLine(line); if (!k) continue;
+  const lines = [];
+  for (const { col, data } of passes) for (const line of data.lines || []) { const k = parseLine(line); if (k) lines.push({ col, k }); }
+  lines.sort((a, b) => !!a.k.single - !!b.k.single);
+  for (const { col, k } of lines) {
     if (seen.has(k.killer + '-' + k.victim)) continue;
+    if (k.single && [...seen].some(x => x.endsWith('-' + k.victim))) continue;
+    const pad = (k.y1 - k.y0) * 0.25;
+    if (k.single) { const h = k.y1 - k.y0; k.ix0 = Math.max(0, k.nx0 - h * 4.5); k.ix1 = k.nx0; }
+    const s = signature(col, k.ix0 + 2, k.y0 - pad, k.ix1 - 2, k.y1 + pad);
+    if (k.single && !s) continue; // no icon in front of the name: not a kill-feed line
     seen.add(k.killer + '-' + k.victim);
     C.stats.lines++;
-    const pad = (k.y1 - k.y0) * 0.25;
-    const s = signature(col, k.ix0 + 2, k.y0 - pad, k.ix1 - 2, k.y1 + pad);
     const m = s ? matchIcon(s.sig) : null;
     // the kill counts as soon as both names are sure; an unknown icon just waits for you to name the weapon
     const sure = k.ks >= 0.85 && k.vs >= 0.85;
@@ -375,7 +386,7 @@ function drawProc(proc) {
 }
 function showResults() {
   const t = $('cap_text'); if (t) t.textContent = C.lastText || '(no text read)';
-  const p = $('cap_parsed'); if (p) p.innerHTML = C.parsed.length ? C.parsed.map(f => `<li>${esc(G().name(f.killer))} <span class="mute">${f.weapon ? esc(wname(f.weapon)) : 'unknown icon'}</span> <span class="or">▸</span> ${esc(G().name(f.victim))} · <span class="${f.status === 'confirmed' ? 'or' : 'mute'}">${f.status === 'confirmed' ? 'counted' : 'needs review'}</span></li>`).join('') : '<li class="mute">No kills matched to roster names in this read.</li>';
+  const p = $('cap_parsed'); if (p) p.innerHTML = C.parsed.length ? C.parsed.map(f => `<li>${f.killer ? esc(G().name(f.killer)) : '<span class="mute">No killer</span>'} <span class="mute">${f.weapon ? esc(wname(f.weapon)) : 'unknown icon'}</span> <span class="or">▸</span> ${esc(G().name(f.victim))} · <span class="${f.status === 'confirmed' ? 'or' : 'mute'}">${f.status === 'confirmed' ? 'counted' : 'needs review'}</span></li>`).join('') : '<li class="mute">No kills matched to roster names in this read.</li>';
   updateCounters();
 }
 const wname = id => (G().S.admin?.weapons || []).find(w => w.id === id)?.name || 'Unknown weapon';
@@ -393,6 +404,7 @@ function view() {
   const players = S.data.players, weapons = (S.admin.weapons || []).filter(w => w.active && w.category !== 'any');
   const review = C.data.kills.filter(k => k.status === 'review' || (k.status === 'confirmed' && !k.weapon && okIcon(k.icon)));
   const done = C.data.kills.filter(k => k.status === 'confirmed').slice(0, 40);
+  const kOpts = sel => '<option value="">Pick</option><option value="0" ' + (sel === null ? 'selected' : '') + '>No one (suicide, fall, or not a player)</option>' + players.map(p => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${esc(p.gamertag)}</option>`).join('');
   const pOpts = sel => '<option value="">Pick</option>' + players.map(p => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${esc(p.gamertag)}</option>`).join('');
   const wOpts = sel => '<option value="">Unknown / skip weapon</option>' + weapons.map(w => `<option value="${w.id}" ${w.id === sel ? 'selected' : ''}>${esc(w.name)}</option>`).join('');
   return `${head}
@@ -429,14 +441,14 @@ function view() {
     ${review.length ? review.map(k => `<div class="bounty" style="align-items:flex-end">
       ${okShot(k.shot) ? `<img src="${k.shot}" alt="The kill feed when this kill was read; the line in question is outlined in orange" style="flex-basis:100%;max-width:640px;width:100%;border-radius:6px">` : ''}
       <div class="stack" style="gap:4px;min-width:120px">${okIcon(k.icon) ? `<img src="${k.icon}" alt="Weapon icon from the kill feed" style="height:32px;image-rendering:pixelated;background:#000;padding:4px;border-radius:4px;align-self:flex-start">` : '<span class="dim small">No icon</span>'}</div>
-      <label class="f" style="flex:1 1 140px">Got the kill<select id="rk_k_${k.id}">${pOpts(k.killer)}</select></label>
+      <label class="f" style="flex:1 1 140px">Got the kill<select id="rk_k_${k.id}">${kOpts(k.killer)}</select></label>
       <label class="f" style="flex:1 1 140px">Died<select id="rk_v_${k.id}">${pOpts(k.victim)}</select></label>
       <label class="f" style="flex:1 1 170px">Weapon<select id="rk_w_${k.id}">${wOpts(k.weapon)}</select></label>
       <label style="display:flex;gap:8px;align-items:center;font-size:13px;color:var(--mute)"><input type="checkbox" id="rk_l_${k.id}" ${k.sig && !k.weapon ? 'checked' : ''} ${k.sig ? '' : 'disabled'}>Remember this icon</label>
       <div class="btns"><button class="btn light" data-act="cap-ok" data-v="${k.id}">${k.status === 'confirmed' ? 'Save weapon' : 'Confirm'}</button><button class="btn danger" data-act="cap-no" data-v="${k.id}">Not a kill</button></div></div>`).join('') : '<p class="note">Nothing waiting.</p>'}
   </section>
   <section class="sec"><h3>Counted tonight (${C.data.kills.filter(k => k.status === 'confirmed').length})</h3>
-    ${done.length ? `<div class="scroll"><table class="t" style="min-width:560px"><thead><tr><th>Got the kill</th><th>Weapon</th><th>Died</th><th class="r"></th></tr></thead><tbody>${done.map(k => `<tr><th>${esc(G().name(k.killer))}</th><td class="mute">${k.weapon ? esc(wname(k.weapon)) : '—'}</td><td>${esc(G().name(k.victim))}</td><td class="r"><button class="btn danger" style="min-height:36px" data-act="cap-no" data-v="${k.id}">Remove</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="note">No kills counted yet tonight.</p>'}
+    ${done.length ? `<div class="scroll"><table class="t" style="min-width:560px"><thead><tr><th>Got the kill</th><th>Weapon</th><th>Died</th><th class="r"></th></tr></thead><tbody>${done.map(k => `<tr><th>${k.killer ? esc(G().name(k.killer)) : '<span class="mute">No killer</span>'}</th><td class="mute">${k.weapon ? esc(wname(k.weapon)) : '—'}</td><td>${esc(G().name(k.victim))}</td><td class="r"><button class="btn danger" style="min-height:36px" data-act="cap-no" data-v="${k.id}">Remove</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="note">No kills counted yet tonight.</p>'}
   </section>
   <section class="card" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px">
     <span class="mute small">Icons the site has learned: <strong style="color:var(--ink)">${C.data.templates.length}</strong></span>
@@ -560,7 +572,7 @@ function bountyHints() {
   const hits = [];
   for (const b of S.data.bounties.filter(x => x.status === 'open')) {
     const bw = ws.find(w => w.name === b.weapon);
-    for (const k of C.data.kills.filter(x => x.status === 'confirmed' && x.victim === b.target && x.killer !== b.target && (posterCan || x.killer !== b.poster))) {
+    for (const k of C.data.kills.filter(x => x.status === 'confirmed' && x.killer && x.victim === b.target && x.killer !== b.target && (posterCan || x.killer !== b.poster))) {
       const kw = all.find(w => w.id === k.weapon);
       const fits = !bw || bw.category === 'any' || (bw.category === 'gun' && kw?.category === 'gun') || (kw && kw.id === bw.id);
       if (fits) { hits.push({ b, k }); break; }
