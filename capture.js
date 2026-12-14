@@ -499,12 +499,16 @@ function iconsView() {
   ${ws.map(w => { const ts = by[w.id] || []; return `<div class="card stack" style="gap:10px;padding:16px">
     <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><h3 style="font-size:18px">${esc(w.name)}</h3><span class="mute small">${tname(w.category)}</span></div>
     <span class="small" style="color:${w.payout > 0 ? 'var(--or3)' : 'var(--dim)'}">${w.payout > 0 ? 'Bounty option · ' + w.payout + ' Dog Tags' : 'Not a bounty option (no price)'}</span>
-    <span class="mute small">${ts.length ? ts.length + ' learned icon' + (ts.length === 1 ? '' : 's') : 'No icons learned yet'}</span>
-    ${ts.length ? `<div class="stack" style="gap:8px">${ts.map(t => `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><img src="${sigImg(t.sig)}" alt="Learned icon" style="width:80px;height:28px;image-rendering:pixelated;background:#000;border-radius:4px">${move(t)}<button class="btn danger" style="min-height:32px;padding:0 10px" data-act="cap-forget1" data-v="${t.id}" aria-label="Forget this icon">Forget</button></div>`).join('')}</div>` : ''}
+    ${ts.length ? `<details data-iconsw="${w.id}" ${I.open && I.open.has(w.id) ? 'open' : ''}><summary class="mute small" style="cursor:pointer">${ts.length} learned icon${ts.length === 1 ? '' : 's'}</summary><div class="stack" style="gap:8px;margin-top:8px">${ts.map(t => `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><img src="${sigImg(t.sig)}" alt="Learned icon" style="width:80px;height:28px;image-rendering:pixelated;background:#000;border-radius:4px">${move(t)}<button class="btn danger" style="min-height:32px;padding:0 10px" data-act="cap-forget1" data-v="${t.id}" aria-label="Forget this icon">Forget</button></div>`).join('')}</div></details>` : '<span class="mute small">No icons learned yet</span>'}
     <div style="margin-top:auto;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px"><label class="btn sub" style="cursor:pointer;min-height:36px">Upload icon picture<input type="file" accept="image/*" multiple hidden data-cap-iconup="${w.id}"></label><button class="linkbtn small" style="padding:0" data-act="delweapon" data-v="${w.id}">Remove from list</button></div>
   </div>`; }).join('')}
   </div>`;
 }
+// keep a weapon's icon list open across re-renders
+document.addEventListener('toggle', e => {
+  const d = e.target; if (!d.dataset || !d.dataset.iconsw) return;
+  I.open = I.open || new Set(); const id = +d.dataset.iconsw; d.open ? I.open.add(id) : I.open.delete(id);
+}, true);
 // Learn an icon from an uploaded picture cropped around it
 function iconFromFile(file) {
   return new Promise((ok, bad) => {
