@@ -7,7 +7,7 @@ const TESS = LOCAL
   ? { script: '/vendor/tesseract.js/dist/tesseract.min.js', opts: { workerPath: '/vendor/tesseract.js/dist/worker.min.js', corePath: '/vendor/tesseract.js-core', langPath: '/vendor/@tesseract.js-data/eng/4.0.0_best_int' } }
   : { script: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js', opts: {} };
 const SCALE = 3, SIG_W = 40, SIG_H = 14, MATCH = 0.14, DEDUPE_MS = 12000;
-let MIN_SAT = 0.6; // each read runs strict (0.6) and loose (0.3) color passes and keeps what either finds; faint team colors need the loose one
+let MIN_SAT = 0.6, GREEN = false; // pass 1: green friends-list names (even faint) plus the other strong colors; pass 2: everything, looser
 // MW kill-feed names use fixed colors (blue, orange-red, yellow) that fade with age; weapon icons are white.
 function hue(r, g, b, mx, mn) {
   const d = mx - mn; if (!d) return 0;
@@ -30,6 +30,7 @@ function palette(d) {
 }
 function isText(r, g, b, pal) {
   const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+  if (GREEN && mx >= 90 && (mx - mn) / mx >= 0.2) { const h = hue(r, g, b, mx, mn); if (h >= 90 && h <= 150) return true; }
   if (pal.white) return mx >= 200 && (mx - mn) / mx < 0.15;
   if (mx < 85 || (mx - mn) / mx < MIN_SAT) return false;
   const h = hue(r, g, b, mx, mn);
@@ -224,16 +225,16 @@ async function read(send) {
   if (!C.region) throw new Error('Drag a box around the kill feed first.');
   const w = await ocr();
   const passes = [];
-  for (const ms of [0.6, 0.3]) {
-    MIN_SAT = ms;
+  for (const green of [true, false]) {
+    GREEN = green; MIN_SAT = green ? 0.6 : 0.3;
     const { col, proc } = cropRegion();
-    if (ms === 0.6) drawProc(proc);
+    if (green) drawProc(proc);
     const { data } = await w.recognize(proc);
     passes.push({ col, data });
   }
-  MIN_SAT = 0.6;
+  GREEN = false; MIN_SAT = 0.6;
   C.stats.reads++;
-  C.lastText = (passes[0].data.text || '').trim();
+  C.lastText = passes.map(p => (p.data.text || '').trim()).filter(Boolean).join('\n');
   const found = [], seen = new Set();
   for (const { col, data } of passes) for (const line of data.lines || []) {
     const k = parseLine(line); if (!k) continue;
