@@ -6,7 +6,7 @@ const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 const TESS = LOCAL
   ? { script: '/vendor/tesseract.js/dist/tesseract.min.js', opts: { workerPath: '/vendor/tesseract.js/dist/worker.min.js', corePath: '/vendor/tesseract.js-core', langPath: '/vendor/@tesseract.js-data/eng/4.0.0_best_int' } }
   : { script: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js', opts: {} };
-const SCALE = 3, SIG_W = 40, SIG_H = 14, MATCH = 0.14, DEDUPE_MS = 12000;
+const SCALE = 3, SIG_W = 40, SIG_H = 14, MATCH = 0.18, DEDUPE_MS = 12000;
 let MIN_SAT = 0.6, GREEN = false; // pass 1: green friends-list names (even faint) plus the other strong colors; pass 2: everything, looser
 // MW kill-feed names use fixed colors (blue, orange-red, yellow) that fade with age; weapon icons are white.
 function hue(r, g, b, mx, mn) {
@@ -133,7 +133,7 @@ function signature(col, x0, y0, x1, y1) {
   if (w < 6 || h < 6) return null;
   const d = col.getContext('2d', { willReadFrequently: true }).getImageData(x0, y0, w, h).data;
   { const br = []; for (let i = 0; i < d.length; i += 16) br.push(Math.max(d[i], d[i + 1], d[i + 2])); br.sort((p, q) => p - q);
-    ICON_MIN = Math.max(165, Math.min(238, br[Math.floor(br.length * 0.6)] + 22)); }
+    ICON_MIN = Math.max(165, Math.min(238, br[Math.floor(br.length * 0.25)] + 22)); }
   const v = new Uint8Array(w * h);
   let bx0 = w, by0 = h, bx1 = -1, by1 = -1;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -145,7 +145,7 @@ function signature(col, x0, y0, x1, y1) {
   {
     const cols = new Array(w).fill(0);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (v[y * w + x]) cols[x]++;
-    const gapMax = 4 * SCALE; let best = null, run = null, blank = 0; const runs = [];
+    const gapMax = 2 * SCALE; let best = null, run = null, blank = 0; const runs = [];
     for (let x = 0; x <= w; x++) {
       const on = x < w && cols[x] > 0;
       if (on) { if (!run) run = { a: x, b: x, n: 0 }; run.b = x; run.n += cols[x]; blank = 0; }
@@ -155,8 +155,21 @@ function signature(col, x0, y0, x1, y1) {
     const big = Math.max(0, ...runs.map(r => r.n));
     best = runs.find(r => r.n >= big * 0.2) || null;
     if (best) {
-      bx0 = best.a; bx1 = best.b; by0 = h; by1 = -1;
-      for (let y = 0; y < h; y++) for (let x = bx0; x <= bx1; x++) if (v[y * w + x]) { if (y < by0) by0 = y; if (y > by1) by1 = y; }
+      bx0 = best.a; bx1 = best.b;
+      // keep the heaviest solid band of rows, so specks above or below the icon don't stretch it
+      const rows = new Array(h).fill(0);
+      for (let y = 0; y < h; y++) for (let x = bx0; x <= bx1; x++) if (v[y * w + x]) rows[y]++;
+      let rb = null, rr = null, rgap = 0;
+      for (let y = 0; y <= h; y++) {
+        if (y < h && rows[y] > 1) { if (!rr) rr = { a: y, b: y, n: 0 }; rr.b = y; rr.n += rows[y]; rgap = 0; }
+        else if (rr) { rgap++; if (rgap > SCALE || y === h) { if (!rb || rr.n > rb.n) rb = rr; rr = null; rgap = 0; } }
+      }
+      if (!rb) return null;
+      by0 = rb.a; by1 = rb.b;
+      // trim thin columns at the ends (edges of neighbouring letters)
+      const colN = x => { let n = 0; for (let y = by0; y <= by1; y++) if (v[y * w + x]) n++; return n; };
+      while (bx0 < bx1 && colN(bx0) < 2) bx0++;
+      while (bx1 > bx0 && colN(bx1) < 2) bx1--;
       if (bx1 - bx0 < 4 || by1 - by0 < 3) return null;
     }
   }
@@ -174,11 +187,19 @@ function signature(col, x0, y0, x1, y1) {
   ic.getContext('2d').drawImage(col, x0 + bx0, y0 + by0, bw, bh, 0, 0, ic.width, ic.height);
   return { sig: btoa(bin), icon: ic.toDataURL('image/png') };
 }
+// shape difference, allowing the icon to sit one cell off in any direction
 function sigDist(a, b) {
   const x = atob(a), y = atob(b);
-  if (x.length !== y.length) return 1;
-  let s = 0; for (let i = 0; i < x.length; i++) s += Math.abs(x.charCodeAt(i) - y.charCodeAt(i));
-  return s / (x.length * 255);
+  if (x.length !== y.length || x.length !== SIG_W * SIG_H) return 1;
+  let best = 1;
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    let s = 0, n = 0;
+    for (let r = Math.max(0, dy); r < SIG_H + Math.min(0, dy); r++) for (let c = Math.max(0, dx); c < SIG_W + Math.min(0, dx); c++) {
+      s += Math.abs(x.charCodeAt(r * SIG_W + c) - y.charCodeAt((r - dy) * SIG_W + (c - dx))); n++;
+    }
+    best = Math.min(best, s / (n * 255));
+  }
+  return best;
 }
 function matchIcon(sig) {
   let best = null;
@@ -466,7 +487,7 @@ function iconsView() {
   const by = {}; for (const t of I.data) (by[t.weapon] ||= []).push(t);
   const move = t => `<select data-cap-move="${t.id}" aria-label="Move this icon to another weapon" style="width:auto;min-height:32px;font-size:13px;padding:0 6px">${ws.map(w => `<option value="${w.id}" ${w.id === t.weapon ? 'selected' : ''}>${esc(w.name)}</option>`).join('')}</select>`;
   return `${head}
-  <p class="note" style="max-width:760px">Everything the kill feed can show. When you review a kill on the capture page and pick one of these, the site remembers that icon and recognizes it by itself next time. If something you use isn't here, add it below so you can pick it.</p>
+  <p class="note" style="max-width:760px">Everything the kill feed can show. When you review a kill on the capture page and pick one of these, the site remembers that icon and recognizes it by itself next time. You can also teach it ahead of time: take a screenshot cropped tight around one icon (Windows key + Shift + S) and use Upload icon picture on that weapon. If something you use isn't here, add it below.</p>
   <form class="card" data-form="cap-addweapon" style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
     <label class="f" style="flex:2 1 220px">Weapon or equipment name<input id="ci_name" placeholder="e.g. Stun grenade" autocomplete="off"></label>
     <label class="f" style="flex:1 1 150px">Type<select id="ci_type">${TYPES.map(([v, l]) => `<option value="${v}" ${v === 'equipment' ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -480,10 +501,34 @@ function iconsView() {
     <span class="small" style="color:${w.payout > 0 ? 'var(--or3)' : 'var(--dim)'}">${w.payout > 0 ? 'Bounty option · ' + w.payout + ' Dog Tags' : 'Not a bounty option (no price)'}</span>
     <span class="mute small">${ts.length ? ts.length + ' learned icon' + (ts.length === 1 ? '' : 's') : 'No icons learned yet'}</span>
     ${ts.length ? `<div class="stack" style="gap:8px">${ts.map(t => `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><img src="${sigImg(t.sig)}" alt="Learned icon" style="width:80px;height:28px;image-rendering:pixelated;background:#000;border-radius:4px">${move(t)}<button class="btn danger" style="min-height:32px;padding:0 10px" data-act="cap-forget1" data-v="${t.id}" aria-label="Forget this icon">Forget</button></div>`).join('')}</div>` : ''}
-    <div style="margin-top:auto"><button class="linkbtn small" style="padding:0" data-act="delweapon" data-v="${w.id}">Remove ${esc(w.name)} from the list</button></div>
+    <div style="margin-top:auto;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px"><label class="btn sub" style="cursor:pointer;min-height:36px">Upload icon picture<input type="file" accept="image/*" multiple hidden data-cap-iconup="${w.id}"></label><button class="linkbtn small" style="padding:0" data-act="delweapon" data-v="${w.id}">Remove from list</button></div>
   </div>`; }).join('')}
   </div>`;
 }
+// Learn an icon from an uploaded picture cropped around it
+function iconFromFile(file) {
+  return new Promise((ok, bad) => {
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(img.src);
+      const cv = document.createElement('canvas'); cv.width = img.naturalWidth * SCALE; cv.height = img.naturalHeight * SCALE;
+      const x = cv.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, cv.width, cv.height);
+      const s = signature(cv, 0, 0, cv.width, cv.height);
+      s ? ok(s.sig) : bad(new Error('Couldn\'t find a white icon in ' + file.name + '. Crop closer around the icon.'));
+    };
+    img.onerror = () => bad(new Error(file.name + ' isn\'t a picture the browser can open. Use PNG or JPG.'));
+    img.src = URL.createObjectURL(file);
+  });
+}
+document.addEventListener('change', async e => {
+  const up = e.target.closest('[data-cap-iconup]'); if (!up) return;
+  const weapon = +up.dataset.capIconup; let added = 0;
+  for (const f of up.files) {
+    try { const sig = await iconFromFile(f); await G().rpc('admin_capture_misc', { ...G().auth(), p: { add_template: { sig, weapon } } }); added++; }
+    catch (err) { G().toast(err.message, true); }
+  }
+  if (added) { G().toast(added + ' icon' + (added === 1 ? '' : 's') + ' learned'); C.data = null; await loadIcons(); }
+});
 document.addEventListener('change', async e => {
   const sel = e.target.closest('[data-cap-move]'); if (!sel) return;
   try { await G().rpc('admin_capture_misc', { ...G().auth(), p: { retag_template: { id: +sel.dataset.capMove, weapon: +sel.value } } }); G().toast('Icon moved'); await loadIcons(); }
@@ -550,5 +595,5 @@ document.addEventListener('click', async e => {
 });
 addEventListener('beforeunload', e => { if (C.running) { e.preventDefault(); e.returnValue = ''; } });
 
-window.CGT_CAPTURE = { view, after, bountyHints, iconsView, _C: C, _read: read, _parseLine: parseLine, _sigDist: sigDist };
+window.CGT_CAPTURE = { view, after, bountyHints, iconsView, _iconFromFile: iconFromFile, _C: C, _read: read, _parseLine: parseLine, _sigDist: sigDist };
 })();
